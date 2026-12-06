@@ -24,7 +24,6 @@ from filters import check_experience, check_title_location
 from http_utils import make_session
 
 ROOT = Path(__file__).parent
-FAIL_ALERT_AFTER = 3   # consecutive failed hourly runs (~3 hours) before warning on Telegram; Workday is often briefly rate-limited
 MAX_DESCRIBE = 80      # cap on description fetches per run
 # GitHub Actions logs of a public repo are public: there, print only counts, never job titles.
 PRIVATE_LOGS = not os.environ.get("GITHUB_ACTIONS")
@@ -99,14 +98,12 @@ def main(argv=None):
     # ---- Stage 0: collect every listed posting, keep the ones not seen before ----
     print(f"Checking {len(companies)} companies…")
     results = run_split(companies, fetch_company, cfg.get("workers", 12), workday_queue)
-    candidates, broken, recovered, ok_count = [], [], [], 0
+    candidates, ok_count = [], 0
     for c, jobs, err, secs in sorted(results, key=lambda r: r[0]["name"].lower()):
         src = state["sources"][c["name"]]
         if err:
             src["failures"] = src.get("failures", 0) + 1
             print(f"  ✗ {c['name']:<22} failed ({src['failures']}x): {err}")
-            if src["failures"] == FAIL_ALERT_AFTER:
-                broken.append(c["name"])
             continue
         ok_count += 1
         unique = {}
@@ -117,8 +114,6 @@ def main(argv=None):
             else:
                 unique[j.uid] = j
         jobs = list(unique.values())
-        if src.get("failures", 0) >= FAIL_ALERT_AFTER:
-            recovered.append(c["name"])
         src["failures"] = 0
         new = [j for j in jobs if j.uid not in state["seen"]]
         for j in jobs:
@@ -175,11 +170,6 @@ def main(argv=None):
 
     if matches:
         notify.send_jobs(matches)
-    if broken:  # one combined message, not one per company
-        notify.send_text(f"⚠️ These companies have failed {FAIL_ALERT_AFTER} checks in a row and are being skipped "
-                         f"until they recover: {', '.join(broken)}. Usually the site is rate-limiting or changed its layout.")
-    if recovered:
-        notify.send_text(f"✅ Working again: {', '.join(recovered)}")
     st.save(state, state_path)
     return 0 if ok_count else 1
 

@@ -14,15 +14,21 @@ def _send(text: str) -> None:
     if not token or not chat:
         print("[telegram not configured] " + text.replace("\n", " | "))
         return
-    r = requests.post(
-        f"https://api.telegram.org/bot{token}/sendMessage",
-        json={"chat_id": chat, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True},
-        timeout=20,
-    )
-    if r.status_code == 429:  # flood control: wait as told, then retry once
-        time.sleep(r.json().get("parameters", {}).get("retry_after", 5))
-        r = requests.post(r.request.url, data=r.request.body, headers=r.request.headers, timeout=20)
-    r.raise_for_status()
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    body = {"chat_id": chat, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
+    for attempt in range(4):
+        try:
+            r = requests.post(url, json=body, timeout=20)
+        except requests.ConnectionError:  # e.g. "connection reset by peer": brief network blips on the runner
+            if attempt == 3:
+                raise
+            time.sleep(5 * (attempt + 1))
+            continue
+        if r.status_code == 429 and attempt < 3:  # flood control: wait as told, then retry
+            time.sleep(r.json().get("parameters", {}).get("retry_after", 5))
+            continue
+        r.raise_for_status()
+        break
     time.sleep(1)  # Telegram allows ~1 message/second per chat
 
 
@@ -56,7 +62,3 @@ def send_jobs(jobs) -> None:
         chunk += block
     if chunk:
         _send(chunk)
-
-
-def send_text(text: str) -> None:
-    _send(html.escape(text))
